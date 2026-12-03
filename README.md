@@ -33,7 +33,7 @@ library, a clock overlay, and a little companion that naps on your screen.
 
 ## ⚠️ Content disclaimer
 
-WallFlow pulls wallpapers from third-party sites (Wallhaven, Konachan, booru galleries, GIF boards and more). Some of these sources allow **mature or explicit (NSFW) content**.
+WallFlow pulls wallpapers from third-party sites (Wallhaven, Konachan, Yande.re, Danbooru, tbib, booru galleries, GIF boards and more). Some of these sources allow mature or explicit (NSFW) content.
 
 - NSFW mode is **off by default** and normal browsing filters to safe content, but no filter is perfect.
 - If you turn NSFW mode on, you confirm that you are of legal age to view such material.
