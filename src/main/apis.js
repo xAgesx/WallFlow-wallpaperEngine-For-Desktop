@@ -156,31 +156,11 @@ const SOURCES = [
     sorts: ['relevance'],
   },
   {
-    id: 'yande',
-    name: 'Yande.re',
-    description: 'Anime wallpapers from yande.re',
+    id: 'moewalls',
+    name: 'MoeWalls',
+    description: 'Dedicated anime live wallpapers (animated)',
     types: ['image'],
     animated: true,
-    searchable: true,
-    categories: ['landscape', 'cityscape', 'sky', 'nature', 'night'],
-    sorts: ['relevance'],
-  },
-  {
-    id: 'danbooru',
-    name: 'Danbooru',
-    description: 'Anime wallpapers from Danbooru',
-    types: ['image'],
-    animated: true,
-    searchable: true,
-    categories: ['landscape', 'cityscape', 'sky', 'nature', 'night'],
-    sorts: ['relevance'],
-  },
-  {
-    id: 'tbib',
-    name: 'tbib',
-    description: 'Anime wallpapers from tbib',
-    types: ['image'],
-    animated: false,
     searchable: true,
     categories: ['landscape', 'cityscape', 'sky', 'nature', 'night'],
     sorts: ['relevance'],
@@ -271,7 +251,7 @@ function isAnimatedItem(item) {
  * random objects/clutter. Anime is exempt — anime wallpapers may feature
  * characters. NSFW mode skips the gate entirely: it must stay unrestricted.
  */
-const ANIME_SOURCES = new Set(['anime', 'konachan', 'yande', 'danbooru', 'tbib']);
+const ANIME_SOURCES = new Set(['anime', 'konachan', 'moewalls']);
 
 /* every word also matches its plural: astronaut → astronauts, king → kings */
 function wordsRe(words) {
@@ -1155,138 +1135,61 @@ async function fetchKonachan(serverPage, ctx) {
   return { items, hasMore: arr.length === 40 };
 }
 
-/* ---------------- Yande.re (anime booru) ---------------- */
+/* ---------------- MoeWalls (dedicated anime live wallpapers) ---------------- */
 
-async function fetchYande(serverPage, ctx) {
-  const { query, filters } = ctx;
-  const cat = filters.category && filters.category !== 'all' ? filters.category : '';
-  const nsfwOn = !!filters.nsfw;
-  const tag = booruTagFor(cat);
-  const terms = [
-    query,
-    tag,
-    nsfwOn ? '' : 'rating:safe',
-    filters.animatedOnly ? 'animated' : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
-  const url =
-    'https://yande.re/post.json?tags=' +
-    encodeURIComponent(terms) +
-    `&limit=40&page=${serverPage + 1}`;
-  const json = await getJson(url);
-  const arr = Array.isArray(json) ? json : [];
-  const items = arr.map((p) => {
-    const media = booruMedia(p);
-    const animated = media.isVideo || media.isGif || p.is_video;
+async function fetchMoewalls(serverPage, ctx) {
+  const page = serverPage + 1;
+  const html = await getText(`https://moewalls.com/category/anime/page/${page}/`, { timeout: 20000 });
+  const posts = [];
+  const cardRe = /<article[\s\S]*?<\/article>/gi;
+  let m;
+  while ((m = cardRe.exec(html)) !== null && posts.length < 12) {
+    const card = m[0];
+    const urls = card.match(new RegExp('https?://[^"\'\\s]+', 'g')) || [];
+    const postUrl = urls.find((u) => u.includes('/anime/') && u.includes('-live-wallpaper/'));
+    const thumb = urls.find((u) => u.includes('thumb-364x205.jpg'));
+    if (!postUrl || !thumb) continue;
+    const afterUploads = thumb.slice(thumb.indexOf('/uploads/') + '/uploads/'.length);
+    const up = afterUploads.split('/').slice(0, 2).join('/');
+    const slug = afterUploads.split('/').slice(2).join('/').replace('-thumb-364x205.jpg', '');
+    const titleM = card.match(/<h3[^>]*class="[^"]*entry-title[^"]*"[^>]*><a[^>]*>([^<]*)<\/a>/);
+    posts.push({ postUrl, thumb, up, slug, title: titleM ? titleM[1].trim() : '' });
+  }
+  const items = await Promise.all(posts.map(async (p) => {
+    let animated = false;
+    let full = `https://moewalls.com/wp-content/uploads/${p.up}/${p.slug}-thumb.jpg`;
+    try {
+      const ph = await getText(p.postUrl, { timeout: 12000 });
+      const webmM = ph.match(/preview[^"'\s]*\.webm/i);
+      if (webmM) {
+        animated = true;
+        const w = webmM[0];
+        full = w.startsWith('http') ? w : new URL(w, p.postUrl).href;
+      }
+      if (!p.title) {
+        const tM = ph.match(/<h1[^>]*>([^<]*)<\/h1>/);
+        if (tM) p.title = tM[1].trim();
+      }
+    } catch {}
+    const title = p.title || p.slug.replace(/-live-wallpaper$/, '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) || 'Anime wallpaper';
     return {
-      id: `yande:${p.id}`,
-      source: 'yande',
+      id: `moewalls:${p.slug}`,
+      source: 'moewalls',
       type: animated ? 'video' : 'image',
-      title: String(p.tags || '').split(' ').slice(0, 3).join(' · ') || 'Anime wallpaper',
-      author: p.author || 'yande.re',
-      pageUrl: `https://yande.re/post/show/${p.id}`,
-      thumb: p.preview_url || null,
-      full: animated ? media.file : p.sample_url || media.file,
-      width: p.width || 0,
-      height: p.height || 0,
+      title,
+      author: 'MoeWalls',
+      pageUrl: p.postUrl,
+      thumb: p.thumb,
+      full,
+      width: 0,
+      height: 0,
       category: 'anime',
-      nsfw: p.rating === 'questionable' || p.rating === 'explicit',
-      tags: String(p.tags || '').split(' ').slice(0, 8),
+      nsfw: false,
+      tags: [],
       animated,
     };
-  });
-  return { items, hasMore: arr.length === 40 };
-}
-
-/* ---------------- Danbooru (anime booru) ---------------- */
-
-async function fetchDanbooru(serverPage, ctx) {
-  const { query, filters } = ctx;
-  const cat = filters.category && filters.category !== 'all' ? filters.category : '';
-  const nsfwOn = !!filters.nsfw;
-  const tag = booruTagFor(cat);
-  const terms = [query, tag, filters.animatedOnly ? 'animated' : '']
-    .filter(Boolean)
-    .join(' ');
-  // Danbooru has no safe-only mirror: keep SFW to general/parental ratings client-side
-  const url =
-    'https://danbooru.donmai.us/posts.json?tags=' +
-    encodeURIComponent(terms) +
-    `&limit=40&page=${serverPage + 1}`;
-  const json = await getJson(url);
-  const arr = Array.isArray(json) ? json : [];
-  const items = arr
-    .filter((p) => nsfwOn || p.rating === 'g' || p.rating === 'pg')
-    .map((p) => {
-      const media = booruMedia(p);
-      const animated = media.isVideo || media.isGif;
-      return {
-        id: `danbooru:${p.id}`,
-        source: 'danbooru',
-        type: animated ? 'video' : 'image',
-        title: String(p.tag_string || '').split(' ').slice(0, 3).join(' · ') || 'Anime wallpaper',
-        author: 'Danbooru',
-        pageUrl: `https://danbooru.donmai.us/posts/${p.id}`,
-        thumb: p.preview_file_url || null,
-        full: animated ? media.file : p.large_file_url || media.file,
-        width: p.image_width || 0,
-        height: p.image_height || 0,
-        category: 'anime',
-        nsfw: p.rating === 'r-18' || p.rating === 'r-18g',
-        tags: String(p.tag_string || '').split(' ').slice(0, 8),
-        animated,
-      };
-    });
-  return { items, hasMore: arr.length === 40 };
-}
-
-/* ---------------- tbib (anime booru) ---------------- */
-
-async function fetchTbib(serverPage, ctx) {
-  const { query, filters } = ctx;
-  const cat = filters.category && filters.category !== 'all' ? filters.category : '';
-  const nsfwOn = !!filters.nsfw;
-  const tag = booruTagFor(cat);
-  const terms = [
-    query,
-    tag,
-    nsfwOn ? '' : 'rating:safe',
-    filters.animatedOnly ? 'animated' : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
-  const url =
-    'https://tbib.org/index.php?page=dapi&s=post&q=index&json=1&tags=' +
-    encodeURIComponent(terms) +
-    `&limit=40&pid=${serverPage}`;
-  const json = await getJson(url);
-  const arr = Array.isArray(json) ? json : [];
-  const items = arr.map((p) => {
-    const dir = String(p.directory || '');
-    const image = String(p.image || '');
-    const file = `https://tbib.org/images/${dir}/${image}`;
-    const thumb = `https://tbib.org/thumbnails/${dir}/thumbnail_${image}`;
-    const media = booruMedia({ file_url: file });
-    const animated = media.isGif;
-    return {
-      id: `tbib:${p.id}`,
-      source: 'tbib',
-      type: animated ? 'video' : 'image',
-      title: String(p.tags || '').split(' ').slice(0, 3).join(' · ') || 'Anime wallpaper',
-      author: p.owner || 'tbib',
-      pageUrl: `https://tbib.org/post/show/${p.id}`,
-      thumb: thumb || null,
-      full: file,
-      width: p.width || 0,
-      height: p.height || 0,
-      category: 'anime',
-      nsfw: p.rating === 'questionable' || p.rating === 'explicit',
-      tags: String(p.tags || '').split(' ').slice(0, 8),
-      animated,
-    };
-  });
-  return { items, hasMore: arr.length === 40 };
+  }));
+  return { items, hasMore: items.length > 0 };
 }
 
 /* ---------------- Pexels ---------------- */
@@ -1769,9 +1672,7 @@ const FETCHERS = {
   met: fetchMet,
   anime: fetchAnime,
   konachan: fetchKonachan,
-  yande: fetchYande,
-  danbooru: fetchDanbooru,
-  tbib: fetchTbib,
+  moewalls: fetchMoewalls,
   pexels: fetchPexels,
   unsplash: fetchUnsplash,
   pixabay: fetchPixabay,
